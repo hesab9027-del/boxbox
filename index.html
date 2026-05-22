@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Punch Game - Talking Character</title>
+    <style>
+        * {
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: linear-gradient(145deg, #1a472a 0%, #0e2a1a 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            touch-action: manipulation;
+            padding: 16px;
+        }
+
+        .game-container {
+            background: #2b2b1f;
+            border-radius: 48px;
+            box-shadow: 0 25px 40px rgba(0,0,0,0.5);
+            padding: 20px;
+        }
+
+        .game-card {
+            background: #fef3c7;
+            border-radius: 40px;
+            padding: 20px;
+            box-shadow: inset 0 0 0 3px #fffaec, 0 12px 28px black;
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 32px;
+            cursor: pointer;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+            background: #b7d0e5;
+            width: 100%;
+            height: auto;
+            max-width: 600px;
+            aspect-ratio: 600 / 500;
+        }
+
+        .info-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            margin-top: 20px;
+            padding: 0 15px;
+            gap: 20px;
+        }
+
+        .punch-counter {
+            background: #2c2e2a;
+            padding: 8px 18px;
+            border-radius: 60px;
+            color: #ffd966;
+            font-weight: bold;
+            font-size: 1.7rem;
+            font-family: monospace;
+        }
+
+        .punch-counter span {
+            font-size: 0.9rem;
+            color: #eee5c1;
+            margin-right: 8px;
+        }
+
+        .reset-btn {
+            background: #9b2f2f;
+            border: none;
+            font-size: 1rem;
+            font-weight: bold;
+            padding: 6px 24px;
+            border-radius: 40px;
+            color: white;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 4px 0 #521010;
+            transition: 0.05s linear;
+        }
+
+        .reset-btn:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 #521010;
+        }
+
+        .instruction {
+            font-size: 0.7rem;
+            background: #e9dfb2;
+            margin-top: 12px;
+            padding: 6px 12px;
+            border-radius: 30px;
+            text-align: center;
+            color: #4f3a1e;
+        }
+
+        @keyframes punchShake {
+            0% { transform: translate(1px, 0px);}
+            25% { transform: translate(-1px, 1px);}
+            50% { transform: translate(2px, -1px);}
+            75% { transform: translate(-2px, 0px);}
+            100% { transform: translate(0,0);}
+        }
+
+        .shake-effect {
+            animation: punchShake 0.08s ease-in-out 0s 2;
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-container">
+        <div class="game-card">
+            <canvas id="gameCanvas" width="600" height="500"></canvas>
+            <div class="info-panel">
+                <div class="punch-counter">
+                    <span>PUNCHES</span> <span id="punchCount">0</span>
+                </div>
+                <button id="resetButton" class="reset-btn">RESET</button>
+            </div>
+            <div class="instruction">Tap anywhere → character gets punched | Head moves | Every 5 punches = speech bubble</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    (function(){
+        // Canvas setup
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        let canvasWidth = 600;
+        let canvasHeight = 500;
+        canvas.width = canvasWidth;
+        canvas.height = canvasHeight;
+        
+        // Game state
+        let punchCount = 0;
+        let headPunchTrigger = false;
+        let screenShakeTrigger = false;
+        let animationResetTimer = null;
+        
+        // Speech bubble state
+        let activeMessage = null;
+        let messageEndTime = 0;
+        
+        // Sound effects (web audio)
+        let audioContext = null;
+        
+        // Character messages (your custom messages)
+        const characterMessages = [
+            "Valla səhv oxudum",
+            "QARALARA ƏDALƏT!",
+            "Ağrıtmadı ki hehe",
+            "Bu səfər çox pis vurdun...",
+            "Mən sənə heç vaxt pis söz demərəm",
+            "Mən səni nətər öpəcəm indi?",
+            "izah edə bilərəm",
+            "Qəsdən eləmədiimmm",
+            "Bu başla imtahana necə girəcəm?",
+            "Vualla ben mahçumum",
+        ];
+        
+        // Custom head image - YOUR IMAGE LINK
+        const customHeadImage = new Image();
+        customHeadImage.src = './1779430891480.png';  // Replace with your image URL
+        
+        let useCustomImage = true;
+        let imageLoaded = false;
+        
+        customHeadImage.onload = () => {
+            imageLoaded = true;
+            drawScene();
+            console.log("Custom head image loaded successfully");
+        };
+        customHeadImage.onerror = () => {
+            useCustomImage = false;
+            console.log("Custom image failed to load, using default head");
+            drawScene();
+        };
+        
+        // Initialize audio
+        function initAudio() {
+            if (audioContext) return audioContext;
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                return audioContext;
+            } catch(e) {
+                console.log("Web Audio not supported");
+                return null;
+            }
+        }
+        
+        function playPunchSound() {
+            const context = initAudio();
+            if (!context) return;
+            
+            if (context.state === 'suspended') {
+                context.resume();
+            }
+            
+            const now = context.currentTime;
+            const oscillator = context.createOscillator();
+            const gainNode = context.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(context.destination);
+            
+            oscillator.type = 'sine';
+            oscillator.frequency.value = 150;
+            gainNode.gain.value = 0.2;
+            
+            oscillator.start();
+            gainNode.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+            oscillator.stop(now + 0.25);
+            
+            // Punch impact noise
+            const bufferSize = 4096;
+            const noiseNode = context.createScriptProcessor(bufferSize, 1, 1);
+            const noiseGain = context.createGain();
+            noiseNode.connect(noiseGain);
+            noiseGain.connect(context.destination);
+            noiseGain.gain.value = 0.15;
+            
+            noiseNode.onaudioprocess = function(e) {
+                const output = e.outputBuffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    output[i] = (Math.random() * 2 - 1) * 0.5;
+                }
+                noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.15);
+                noiseNode.disconnect();
+            };
+            noiseNode.connect(context.destination);
+            setTimeout(() => {
+                if (noiseNode) noiseNode.disconnect();
+            }, 150);
+        }
+        
+        function playHeadMoveSound() {
+            const context = initAudio();
+            if (!context) return;
+            if (context.state === 'suspended') context.resume();
+            
+            const osc = context.createOscillator();
+            const gain = context.createGain();
+            osc.connect(gain);
+            gain.connect(context.destination);
+            osc.type = 'triangle';
+            osc.frequency.value = 300;
+            gain.gain.value = 0.12;
+            osc.start();
+            gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.2);
+            osc.stop(context.currentTime + 0.18);
+        }
+        
+        // Show speech bubble above character's head
+        function showSpeechBubble(message) {
+            activeMessage = message;
+            messageEndTime = Date.now() + 2500; // Show for 2.5 seconds
+            drawScene(); // Force redraw to show bubble immediately
+        }
+        
+        // Draw speech bubble on canvas above head
+        function drawSpeechBubble() {
+            if (!activeMessage) return;
+            if (Date.now() > messageEndTime) {
+                activeMessage = null;
+                return;
+            }
+            
+            const headX = 300;
+            const headY = 195; // Above the head (head is at Y=245, so above at Y=195)
+            
+            // Measure text
+            ctx.save();
+            ctx.font = "bold 16px 'Segoe UI', system-ui";
+            const textMetrics = ctx.measureText(activeMessage);
+            const textWidth = textMetrics.width;
+            const textHeight = 20;
+            
+            // Bubble dimensions
+            const bubblePadding = 15;
+            const bubbleWidth = Math.max(textWidth + bubblePadding * 2, 100);
+            const bubbleHeight = textHeight + bubblePadding;
+            const bubbleX = headX - bubbleWidth / 2;
+            const bubbleY = headY - bubbleHeight - 8;
+            
+            // Draw bubble tail (triangle pointing down to head)
+            ctx.beginPath();
+            ctx.moveTo(headX - 8, headY - 5);
+            ctx.lineTo(headX, headY + 2);
+            ctx.lineTo(headX + 8, headY - 5);
+            ctx.fillStyle = "#ffffff";
+            ctx.fill();
+            ctx.strokeStyle = "#2c2e2a";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            // Draw bubble background
+            ctx.fillStyle = "#ffffff";
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = "rgba(0,0,0,0.3)";
+            ctx.beginPath();
+            ctx.roundRect(bubbleX, bubbleY, bubbleWidth, bubbleHeight, 20);
+            ctx.fill();
+            ctx.fillStyle = "#2c2e2a";
+            ctx.beginPath();
+            ctx.roundRect(bubbleX, bubbleY, bubbleWidth, bubbleHeight, 20);
+            ctx.stroke();
+            
+            // Draw text
+            ctx.fillStyle = "#1a1a2e";
+            ctx.font = "bold 15px 'Segoe UI', system-ui";
+            ctx.shadowBlur = 0;
+            ctx.fillText(activeMessage, bubbleX + bubblePadding, bubbleY + bubbleHeight - 8);
+            
+            ctx.restore();
+        }
+        
+        // Helper for rounded rectangles
+        if (!CanvasRenderingContext2D.prototype.roundRect) {
+            CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+                if (w < 2 * r) r = w / 2;
+                if (h < 2 * r) r = h / 2;
+                this.moveTo(x+r, y);
+                this.lineTo(x+w-r, y);
+                this.quadraticCurveTo(x+w, y, x+w, y+r);
+                this.lineTo(x+w, y+h-r);
+                this.quadraticCurveTo(x+w, y+h, x+w-r, y+h);
+                this.lineTo(x+r, y+h);
+                this.quadraticCurveTo(x, y+h, x, y+h-r);
+                this.lineTo(x, y+r);
+                this.quadraticCurveTo(x, y, x+r, y);
+                return this;
+            };
+        }
+        
+        // Draw character with moveable head
+        function drawCharacter(withHeadMoveEffect) {
+            ctx.save();
+            
+            // Body
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = "#3b8c6e";
+            ctx.beginPath();
+            ctx.ellipse(300, 340, 55, 75, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#2f6b53";
+            ctx.beginPath();
+            ctx.ellipse(300, 350, 45, 65, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Belt
+            ctx.fillStyle = "#c97e2a";
+            ctx.fillRect(268, 360, 64, 18);
+            ctx.fillStyle = "#e5a341";
+            ctx.fillRect(272, 363, 56, 12);
+            
+            // Arms
+            ctx.fillStyle = "#deb887";
+            ctx.beginPath();
+            ctx.ellipse(245, 315, 20, 38, -0.4, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(355, 315, 20, 38, 0.4, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Fists
+            ctx.fillStyle = "#c09a6b";
+            ctx.beginPath();
+            ctx.arc(230, 320, 15, 0, Math.PI*2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(370, 320, 15, 0, Math.PI*2);
+            ctx.fill();
+            
+            // Legs
+            ctx.fillStyle = "#3a6b4d";
+            ctx.fillRect(270, 400, 28, 48);
+            ctx.fillRect(302, 400, 28, 48);
+            ctx.fillStyle = "#5d3a1a";
+            ctx.fillRect(268, 435, 32, 15);
+            ctx.fillRect(300, 435, 32, 15);
+            
+            // Head position
+            const headX = 300;
+            const headY = 245;
+            
+            // Apply head movement transformation
+            if (withHeadMoveEffect) {
+                ctx.save();
+                const timeFactor = Date.now() * 0.05;
+                const punchRot = Math.sin(timeFactor * 28) * 12;
+                const punchOffsetX = Math.sin(timeFactor * 35) * 6;
+                const punchOffsetY = Math.abs(Math.cos(timeFactor * 40)) * 5 - 2;
+                
+                ctx.translate(headX + punchOffsetX, headY + punchOffsetY);
+                ctx.rotate(punchRot * Math.PI / 180);
+                ctx.translate(-headX, -headY);
+            }
+            
+            // Draw head (custom image or default)
+            if (useCustomImage && imageLoaded && customHeadImage.complete && customHeadImage.naturalWidth > 0) {
+                const imgWidth = 100;
+                const imgHeight = 100;
+                ctx.drawImage(customHeadImage, headX - imgWidth/2, headY - imgHeight/2 + 5, imgWidth, imgHeight);
+            } else {
+                // Default drawn head (fallback)
+                ctx.fillStyle = "#f5d742";
+                ctx.shadowColor = "rgba(0,0,0,0.2)";
+                ctx.beginPath();
+                ctx.arc(headX, headY, 45, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = "#e0bc3a";
+                ctx.beginPath();
+                ctx.arc(headX, headY, 38, 0, Math.PI * 2);
+                ctx.fill();
+                
+                // Eyes
+                ctx.fillStyle = "#ffffff";
+                ctx.beginPath();
+                ctx.ellipse(headX-18, headY-10, 10, 12, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(headX+18, headY-10, 10, 12, 0, 0, Math.PI*2);
+                ctx.fill();
+                
+                ctx.fillStyle = "#2e241f";
+                ctx.beginPath();
+                ctx.arc(headX-18, headY-8, 5, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(headX+18, headY-8, 5, 0, Math.PI*2);
+                ctx.fill();
+                
+                ctx.fillStyle = "#f9f9fc";
+                ctx.beginPath();
+                ctx.arc(headX-21, headY-12, 2, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.arc(headX+15, headY-12, 2, 0, Math.PI*2);
+                ctx.fill();
+                
+                // Cheeks
+                ctx.fillStyle = "#e68a8a";
+                ctx.globalAlpha = 0.7;
+                ctx.beginPath();
+                ctx.ellipse(headX-27, headY+5, 8, 6, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.beginPath();
+                ctx.ellipse(headX+27, headY+5, 8, 6, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+                
+                // Mouth (O shape)
+                ctx.fillStyle = "#7a3e2a";
+                ctx.beginPath();
+                ctx.ellipse(headX, headY+16, 12, 16, 0, 0, Math.PI*2);
+                ctx.fill();
+                ctx.fillStyle = "#dd6b4a";
+                ctx.beginPath();
+                ctx.ellipse(headX, headY+16, 8, 12, 0, 0, Math.PI*2);
+                ctx.fill();
+                
+                // Hair tuft
+                ctx.fillStyle = "#d43f1f";
+                ctx.beginPath();
+                ctx.moveTo(headX-30, headY-28);
+                ctx.quadraticCurveTo(headX, headY-48, headX+30, headY-28);
+                ctx.fill();
+            }
+            
+            if (withHeadMoveEffect) {
+                ctx.restore();
+            }
+            
+            // Impact particles
+            if (withHeadMoveEffect) {
+                ctx.save();
+                ctx.shadowBlur = 0;
+                for (let i = 0; i < 6; i++) {
+                    ctx.fillStyle = `rgba(255, 180, 50, ${0.8 - i*0.1})`;
+                    const angleOff = (Date.now() + i * 90) * 0.025;
+                    const radX = Math.sin(angleOff) * 9 + (i%2===0? -8: 7);
+                    const radY = Math.cos(angleOff * 1.2) * 7 - 5;
+                    ctx.beginPath();
+                    ctx.arc(300 + radX + (i*1.5), 225 + radY + i*2, 3.5, 0, Math.PI*2);
+                    ctx.fill();
+                }
+                ctx.restore();
+            }
+            
+            ctx.restore();
+        }
+        
+        // Draw full scene
+        function drawScene() {
+            ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+            
+            // Ground
+            ctx.fillStyle = "#b0aa7a";
+            ctx.fillRect(0, canvasHeight-80, canvasWidth, 80);
+            ctx.fillStyle = "#8d835c";
+            for(let i=0; i<12; i++) {
+                ctx.fillRect(30 + i*50, canvasHeight-78, 18, 12);
+            }
+            
+            // Shadow
+            ctx.fillStyle = "#6b5e3f";
+            ctx.beginPath();
+            ctx.ellipse(300, 430, 140, 28, 0, 0, Math.PI*2);
+            ctx.fill();
+            
+            // Draw character (with or without shake)
+            if (screenShakeTrigger) {
+                ctx.save();
+                const shakeX = (Math.random() * 7) - 3.5;
+                const shakeY = (Math.random() * 5) - 2.5;
+                ctx.translate(shakeX, shakeY);
+                drawCharacter(headPunchTrigger);
+                ctx.restore();
+            } else {
+                drawCharacter(headPunchTrigger);
+            }
+            
+            // Draw speech bubble on top
+            drawSpeechBubble();
+            
+            // Punch impact text
+            if (headPunchTrigger) {
+                ctx.font = "bold 24px 'Segoe UI'";
+                ctx.shadowBlur = 0;
+                ctx.fillStyle = "#ff3a2f";
+                ctx.shadowColor = "black";
+                const powX = 340 + Math.sin(Date.now() * 22) * 3;
+                const powY = 170 + Math.cos(Date.now() * 28) * 2;
+                ctx.fillText("POW!", powX-40, powY);
+                ctx.shadowColor = "transparent";
+            }
+            
+            // Counter display on canvas
+            ctx.font = "bold 16px monospace";
+            ctx.fillStyle = "#2a2418";
+            ctx.fillText(`hits: ${punchCount}`, 480, 55);
+        }
+        
+        function animate() {
+            drawScene();
+            requestAnimationFrame(animate);
+        }
+        
+        // Punch trigger with sound and message on every 5 punches
+        function triggerPunch() {
+            punchCount++;
+            document.getElementById('punchCount').innerText = punchCount;
+            
+            // Play sounds
+            playPunchSound();
+            playHeadMoveSound();
+            
+            if (animationResetTimer) clearTimeout(animationResetTimer);
+            
+            headPunchTrigger = true;
+            screenShakeTrigger = true;
+            canvas.classList.add('shake-effect');
+            
+            animationResetTimer = setTimeout(() => {
+                headPunchTrigger = false;
+                screenShakeTrigger = false;
+                canvas.classList.remove('shake-effect');
+            }, 150);
+            
+            // Haptic feedback
+            if (navigator.vibrate) {
+                navigator.vibrate(30);
+            }
+            
+            // Show random character message every 5 punches
+            if (punchCount % 5 === 0 && punchCount > 0) {
+                const randomIndex = Math.floor(Math.random() * characterMessages.length);
+                const message = characterMessages[randomIndex];
+                showSpeechBubble(message);
+            }
+        }
+        
+        function resetGame() {
+            punchCount = 0;
+            document.getElementById('punchCount').innerText = "0";
+            if (animationResetTimer) clearTimeout(animationResetTimer);
+            headPunchTrigger = false;
+            screenShakeTrigger = false;
+            canvas.classList.remove('shake-effect');
+            activeMessage = null;
+            drawScene();
+        }
+        
+        // Event listeners
+        function onPunchEvent(e) {
+            e.preventDefault();
+            triggerPunch();
+            if (audioContext && audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+        }
+        
+        canvas.addEventListener('click', onPunchEvent);
+        canvas.addEventListener('touchstart', onPunchEvent, { passive: false });
+        
+        const resetBtn = document.getElementById('resetButton');
+        resetBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            resetGame();
+        });
+        resetBtn.addEventListener('touchstart', (e) => {
+            e.stopPropagation();
+            resetGame();
+        });
+        
+        // Initialize
+        animate();
+        window.addEventListener('resize', () => drawScene());
+        
+        // Enable audio on first tap
+        document.body.addEventListener('click', function initAudioOnFirstClick() {
+            if (audioContext && audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+            document.body.removeEventListener('click', initAudioOnFirstClick);
+        }, { once: true });
+        
+        console.log("Game ready: Speech bubble appears above head every 5 punches!");
+    })();
+</script>
+</body>
+</html>
